@@ -23,6 +23,7 @@ const TEMPLATE_PLACEHOLDER_PATTERN = /\$\{(file|folder|vault|name|path)\}/g;
 export class PythonScriptRunner {
 	private plugin: ObshPluginContext | null = null;
 	private runningChild: ChildProcessWithoutNullStreams | null = null;
+	private taskProgressNotice: Notice | null = null;
 	private readonly registeredCommandIds = new Set<string>();
 
 	private get settings(): PythonScriptRunnerSettings | null {
@@ -57,6 +58,7 @@ export class PythonScriptRunner {
 					endedAt: Date.now(),
 					errorMessage: "Script run stopped because the plugin unloaded.",
 				};
+				this.showCompletionNotice(this.settings.lastRun);
 				void this.plugin?.saveSettings();
 			}
 
@@ -74,7 +76,7 @@ export class PythonScriptRunner {
 
 	async runScriptForActiveFile(scriptId: string): Promise<PythonScriptLastRunRecord | null> {
 		if (!this.plugin) {
-			new Notice("The Python script runner is not ready.");
+			new Notice("The script runner is not ready.");
 			return null;
 		}
 
@@ -98,12 +100,12 @@ export class PythonScriptRunner {
 		target: TFile | TFolder
 	): Promise<PythonScriptLastRunRecord | null> {
 		if (!this.plugin || !this.settings) {
-			new Notice("The Python script runner is not ready.");
+			new Notice("The script runner is not ready.");
 			return null;
 		}
 
 		if (this.runningChild) {
-			new Notice("Another Python script is already running.");
+			new Notice("Another script is already running.");
 			return this.settings.lastRun ?? null;
 		}
 
@@ -181,7 +183,7 @@ export class PythonScriptRunner {
 			};
 
 			await this.persistLastRun(runningRecord);
-			new Notice(`Running ${scriptName}...`, 1500);
+			this.showRunningNotice(scriptName);
 
 			return await new Promise<PythonScriptLastRunRecord>((resolveRun) => {
 				let settled = false;
@@ -303,15 +305,17 @@ export class PythonScriptRunner {
 			return;
 		}
 
-		const submenu = this.createScriptMenu(target, scripts);
 		menu.addItem((item) => {
 			item.setTitle("Python scripts").setIcon("play").setSection("action");
 
-			if (attachSubmenu(item, submenu)) {
+			const submenu = createAttachedSubmenu(item);
+			if (submenu) {
+				this.addScriptMenuItems(submenu, target, scripts);
 				return;
 			}
 
 			item.onClick((event) => {
+				const submenu = this.createScriptMenu(target, scripts);
 				showMenuNearEvent(submenu, event);
 			});
 		});
@@ -319,7 +323,11 @@ export class PythonScriptRunner {
 
 	private createScriptMenu(target: TFile | TFolder, scripts: PythonScriptConfig[]): Menu {
 		const submenu = new Menu();
+		this.addScriptMenuItems(submenu, target, scripts);
+		return submenu;
+	}
 
+	private addScriptMenuItems(submenu: Menu, target: TFile | TFolder, scripts: PythonScriptConfig[]): void {
 		for (const script of scripts) {
 			submenu.addItem((item) =>
 				item
@@ -331,8 +339,6 @@ export class PythonScriptRunner {
 					})
 			);
 		}
-
-		return submenu;
 	}
 
 	private async failBeforeSpawn(
@@ -377,25 +383,24 @@ export class PythonScriptRunner {
 	}
 
 	private showCompletionNotice(record: PythonScriptLastRunRecord): void {
-		switch (record.status) {
-			case "success":
-				new Notice(`${record.scriptName} finished successfully.`, 2500);
-				break;
-			case "timeout":
-				new Notice(`${record.scriptName} timed out.`, 4000);
-				break;
-			case "spawn_error":
-				new Notice(record.errorMessage ?? `${record.scriptName} could not be started.`, 5000);
-				break;
-			case "error":
-				new Notice(
-					record.exitCode === undefined || record.exitCode === null
-						? `${record.scriptName} failed.`
-						: `${record.scriptName} failed with exit code ${record.exitCode}.`,
-					4000
-				);
-				break;
+		if (record.status === "success") {
+			this.taskProgressNotice?.hide();
+			this.taskProgressNotice = null;
+			return;
 		}
+
+		const failureMessage = getCompletionNoticeMessage(record);
+		if (!failureMessage) {
+			return;
+		}
+
+		this.taskProgressNotice?.hide();
+		this.taskProgressNotice = new Notice(failureMessage, 0);
+	}
+
+	private showRunningNotice(scriptName: string): void {
+		this.taskProgressNotice?.hide();
+		this.taskProgressNotice = new Notice(`Running ${scriptName}...`, 0);
 	}
 
 	private syncCommands(): void {
@@ -480,6 +485,21 @@ export class PythonScriptRunner {
 	private getConfiguredScriptName(scriptId: string): string | null {
 		const script = this.settings?.scripts.find((item) => item.id === scriptId);
 		return script ? getScriptDisplayName(script) : null;
+	}
+}
+
+function getCompletionNoticeMessage(record: PythonScriptLastRunRecord): string | null {
+	switch (record.status) {
+		case "timeout":
+			return `${record.scriptName} timed out.`;
+		case "spawn_error":
+			return record.errorMessage ?? `${record.scriptName} could not be started.`;
+		case "error":
+			return record.exitCode === undefined || record.exitCode === null
+				? `${record.scriptName} failed.`
+				: `${record.scriptName} failed with exit code ${record.exitCode}.`;
+		default:
+			return null;
 	}
 }
 
@@ -669,15 +689,15 @@ function showMenuNearEvent(menu: Menu, event: MouseEvent | KeyboardEvent): void 
 }
 
 type MenuItemWithSubmenu = {
-	setSubmenu?: (submenu: Menu) => unknown;
+	setSubmenu?: () => unknown;
 };
 
-function attachSubmenu(item: object, submenu: Menu): boolean {
+function createAttachedSubmenu(item: object): Menu | null {
 	const itemWithSubmenu = item as MenuItemWithSubmenu;
 	if (typeof itemWithSubmenu.setSubmenu !== "function") {
-		return false;
+		return null;
 	}
 
-	itemWithSubmenu.setSubmenu(submenu);
-	return true;
+	const submenu = itemWithSubmenu.setSubmenu();
+	return submenu instanceof Menu ? submenu : null;
 }

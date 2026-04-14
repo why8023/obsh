@@ -1,11 +1,11 @@
-# Obsidian Sample Plugin
+# OBSH
 
-This is a sample plugin for Obsidian (https://obsidian.md).
+OBSH is an Obsidian plugin for running local Python scripts against the current file via UV.
 
 This project uses TypeScript to provide type checking and documentation.
 The repo depends on the latest plugin API (obsidian.d.ts) in TypeScript Definition format, which contains TSDoc comments describing what it does.
 
-This sample plugin demonstrates some of the basic functionality the plugin API can do.
+This plugin demonstrates some of the basic functionality the plugin API can do.
 - Adds a ribbon icon, which shows a Notice when clicked.
 - Adds a command "Open modal (simple)" which opens a Modal.
 - Adds a plugin setting tab to the settings page.
@@ -30,9 +30,8 @@ Quick starting guide for new plugin devs:
 
 - Update your `manifest.json` with your new version number, such as `1.0.1`, and the minimum Obsidian version required for your latest release.
 - Update your `versions.json` file with `"new-plugin-version": "minimum-obsidian-version"` so older versions of Obsidian can download an older version of your plugin that's compatible.
-- Create new GitHub release using your new version number as the "Tag version". Use the exact version number, don't include a prefix `v`. See here for an example: https://github.com/obsidianmd/obsidian-sample-plugin/releases
-- Upload the files `manifest.json`, `main.js`, `styles.css` as binary attachments. Note: The manifest.json file must be in two places, first the root path of your repository and also in the release.
-- Publish the release.
+- Push a Git tag that exactly matches `manifest.json`'s version. Use the exact version number and don't include a prefix `v`.
+- The GitHub release workflow runs lint, builds `main.js`, validates `manifest.json` and `versions.json`, and publishes a release with `manifest.json`, `main.js`, and `styles.css` when present.
 
 > You can simplify the version bump process by running `npm version patch`, `npm version minor` or `npm version major` after updating `minAppVersion` manually in `manifest.json`.
 > The command will bump version in `manifest.json` and `package.json`, and add the entry for the new version to `versions.json`
@@ -57,8 +56,8 @@ Quick starting guide for new plugin devs:
 
 ## Improve code quality with eslint
 - [ESLint](https://eslint.org/) is a tool that analyzes your code to quickly find problems. You can run ESLint against your plugin to find common bugs and ways to improve your code. 
-- This project already has eslint preconfigured, you can invoke a check by running`npm run lint`
-- Together with a custom eslint [plugin](https://github.com/obsidianmd/eslint-plugin) for Obsidan specific code guidelines.
+- This project already has eslint preconfigured, you can invoke a check by running `npm run lint`.
+- Together with a custom eslint [plugin](https://github.com/obsidianmd/eslint-plugin) for Obsidian-specific code guidelines.
 - A GitHub action is preconfigured to automatically lint every commit on all branches.
 
 ## Funding URL

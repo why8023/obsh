@@ -143,7 +143,7 @@ interface RenderScriptCardOptions {
 function renderScriptCard(containerEl: HTMLElement, options: RenderScriptCardOptions): void {
 	const { plugin, runner, script, index, strings, refresh } = options;
 	const cardEl = containerEl.createDiv({ cls: "obsh-python-script-card" });
-	cardEl.createEl("h4", {
+	const titleEl = cardEl.createEl("h4", {
 		cls: "obsh-python-script-card-title",
 		text: script.name.trim() || strings.unnamedScript(index + 1),
 	});
@@ -182,8 +182,8 @@ function renderScriptCard(containerEl: HTMLElement, options: RenderScriptCardOpt
 			text.setPlaceholder(strings.unnamedScript(index + 1)).setValue(script.name).onChange(async (value) => {
 				await save(() => {
 					script.name = value;
+					titleEl.textContent = value.trim() || strings.unnamedScript(index + 1);
 				});
-				refresh();
 			})
 		);
 

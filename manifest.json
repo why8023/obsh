@@ -1,6 +1,6 @@
 {
 	"id": "obsh",
-	"name": "Obsh",
+	"name": "OBSH",
 	"version": "0.0.1",
 	"minAppVersion": "0.15.4",
 	"description": "Run local Python scripts against the current file in Obsidian via UV.",
