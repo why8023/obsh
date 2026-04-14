@@ -83,6 +83,7 @@ const ENGLISH_SETTINGS_LOCALIZATION: SettingsLocalization = {
 		noScriptsNotice: "No script entries yet. Add one to start building your UV-based workflow.",
 		placeholdersTitle: "Available placeholders",
 		placeholderItems: [
+			{ token: "${target}", description: "Absolute path of the selected file or folder." },
 			{ token: "${file}", description: "Absolute path of the active file." },
 			{ token: "${folder}", description: "Absolute path of the active file's parent folder." },
 			{ token: "${vault}", description: "Absolute path of the current vault root." },
@@ -159,6 +160,7 @@ const CHINESE_SETTINGS_LOCALIZATION: SettingsLocalization = {
 		noScriptsNotice: "还没有脚本配置。先新增一项，再开始搭建你的 UV 工作流。",
 		placeholdersTitle: "可用占位符",
 		placeholderItems: [
+			{ token: "${target}", description: "当前运行目标（文件或文件夹）的绝对路径。" },
 			{ token: "${file}", description: "当前活动文件的绝对路径。" },
 			{ token: "${folder}", description: "当前活动文件所在目录的绝对路径。" },
 			{ token: "${vault}", description: "当前 Vault 根目录的绝对路径。" },

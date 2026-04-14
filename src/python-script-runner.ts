@@ -1,6 +1,7 @@
 import { existsSync, statSync } from "fs";
 import { spawn, type ChildProcessWithoutNullStreams } from "child_process";
 import { dirname, isAbsolute, resolve } from "path";
+import { env as processEnv } from "process";
 import { FileSystemAdapter, Menu, Notice, TAbstractFile, TFile, TFolder } from "obsidian";
 import type { ObshPluginContext } from "./types";
 import {
@@ -11,6 +12,7 @@ import {
 } from "./python-script-runner-types";
 
 interface PythonScriptTemplateContext {
+	target: string;
 	file: string;
 	folder: string;
 	vault: string;
@@ -18,7 +20,15 @@ interface PythonScriptTemplateContext {
 	path: string;
 }
 
-const TEMPLATE_PLACEHOLDER_PATTERN = /\$\{(file|folder|vault|name|path)\}/g;
+type FileSystemAdapterWithReconcile = FileSystemAdapter & {
+	reconcileFolderCreation?: (realpath: string, normalizedPath: string) => Promise<void>;
+};
+
+const TEMPLATE_PLACEHOLDER_PATTERN = /\$\{(target|file|folder|vault|name|path)\}/g;
+const RUNNING_NOTICE_UPDATE_INTERVAL_MS = 250;
+const RUNNING_NOTICE_LOG_TAIL_LINES = 12;
+const RUNNING_NOTICE_LOG_TAIL_CHARS = 3000;
+const SUCCESS_NOTICE_DURATION_MS = 2000;
 
 export class PythonScriptRunner {
 	private plugin: ObshPluginContext | null = null;
@@ -190,6 +200,25 @@ export class PythonScriptRunner {
 				let stdout = "";
 				let stderr = "";
 				let timedOut = false;
+				let noticeUpdateTimer: number | null = null;
+
+				const updateRunningNotice = () => {
+					noticeUpdateTimer = null;
+					if (!settled) {
+						this.updateRunningNotice(scriptName, stdout, stderr);
+					}
+				};
+
+				const scheduleNoticeUpdate = () => {
+					if (noticeUpdateTimer !== null) {
+						return;
+					}
+
+					noticeUpdateTimer = window.setTimeout(
+						updateRunningNotice,
+						RUNNING_NOTICE_UPDATE_INTERVAL_MS
+					);
+				};
 
 				const finalize = async (
 					record: Omit<PythonScriptLastRunRecord, "scriptId" | "scriptName"> &
@@ -203,6 +232,9 @@ export class PythonScriptRunner {
 					if (timer !== null) {
 						window.clearTimeout(timer);
 					}
+					if (noticeUpdateTimer !== null) {
+						window.clearTimeout(noticeUpdateTimer);
+					}
 					this.runningChild = null;
 
 					const finalRecord: PythonScriptLastRunRecord = {
@@ -214,6 +246,7 @@ export class PythonScriptRunner {
 					};
 
 					await this.persistLastRun(finalRecord);
+					await this.refreshVaultFolder(target);
 					this.showCompletionNotice(finalRecord);
 					resolveRun(finalRecord);
 				};
@@ -224,6 +257,12 @@ export class PythonScriptRunner {
 				try {
 					child = spawn(uvPath, args, {
 						cwd: workingDirectory,
+						env: {
+							...processEnv,
+							PYTHONIOENCODING: "utf-8",
+							PYTHONUTF8: "1",
+							PYTHONUNBUFFERED: "1",
+						},
 						shell: false,
 						windowsHide: true,
 					});
@@ -244,10 +283,12 @@ export class PythonScriptRunner {
 
 				child.stdout.on("data", (chunk: string) => {
 					stdout += chunk;
+					scheduleNoticeUpdate();
 				});
 
 				child.stderr.on("data", (chunk: string) => {
 					stderr += chunk;
+					scheduleNoticeUpdate();
 				});
 
 				child.once("error", (error) => {
@@ -374,6 +415,7 @@ export class PythonScriptRunner {
 		const folderPath = target instanceof TFile ? dirname(absoluteTargetPath) : absoluteTargetPath;
 
 		return {
+			target: absoluteTargetPath,
 			file: absoluteTargetPath,
 			folder: folderPath,
 			vault: vaultPath,
@@ -385,7 +427,17 @@ export class PythonScriptRunner {
 	private showCompletionNotice(record: PythonScriptLastRunRecord): void {
 		if (record.status === "success") {
 			this.taskProgressNotice?.hide();
-			this.taskProgressNotice = null;
+			const successNotice = new Notice(
+				createTaskNoticeFragment(`${record.scriptName} finished successfully.`, record.stdout, record.stderr),
+				SUCCESS_NOTICE_DURATION_MS
+			);
+			this.taskProgressNotice = successNotice;
+			scrollTaskNoticeLogToEnd(successNotice);
+			window.setTimeout(() => {
+				if (this.taskProgressNotice === successNotice) {
+					this.taskProgressNotice = null;
+				}
+			}, SUCCESS_NOTICE_DURATION_MS);
 			return;
 		}
 
@@ -395,12 +447,52 @@ export class PythonScriptRunner {
 		}
 
 		this.taskProgressNotice?.hide();
-		this.taskProgressNotice = new Notice(failureMessage, 0);
+		this.taskProgressNotice = new Notice(createTaskNoticeFragment(failureMessage, record.stdout, record.stderr), 0);
+		scrollTaskNoticeLogToEnd(this.taskProgressNotice);
 	}
 
 	private showRunningNotice(scriptName: string): void {
 		this.taskProgressNotice?.hide();
-		this.taskProgressNotice = new Notice(`Running ${scriptName}...`, 0);
+		this.taskProgressNotice = new Notice(createTaskNoticeFragment(`Running ${scriptName}...`), 0);
+		scrollTaskNoticeLogToEnd(this.taskProgressNotice);
+	}
+
+	private updateRunningNotice(scriptName: string, stdout: string, stderr: string): void {
+		if (!this.taskProgressNotice) {
+			this.taskProgressNotice = new Notice(
+				createTaskNoticeFragment(`Running ${scriptName}...`, stdout, stderr),
+				0
+			);
+			scrollTaskNoticeLogToEnd(this.taskProgressNotice);
+			return;
+		}
+
+		this.taskProgressNotice.setMessage(createTaskNoticeFragment(`Running ${scriptName}...`, stdout, stderr));
+		scrollTaskNoticeLogToEnd(this.taskProgressNotice);
+	}
+
+	private async refreshVaultFolder(target: TFile | TFolder): Promise<void> {
+		if (!this.plugin) {
+			return;
+		}
+
+		const adapter = this.plugin.app.vault.adapter;
+		if (!(adapter instanceof FileSystemAdapter)) {
+			return;
+		}
+
+		const adapterWithReconcile = adapter as FileSystemAdapterWithReconcile;
+		if (typeof adapterWithReconcile.reconcileFolderCreation !== "function") {
+			return;
+		}
+
+		const folderPath = target instanceof TFile ? target.parent?.path ?? "/" : target.path;
+		const folderRealPath = getVaultFolderRealPath(adapter.getBasePath(), folderPath);
+		try {
+			await adapterWithReconcile.reconcileFolderCreation(folderRealPath, folderPath);
+		} catch {
+			// File watcher events can still update the tree if this internal refresh hook is unavailable.
+		}
 	}
 
 	private syncCommands(): void {
@@ -501,6 +593,80 @@ function getCompletionNoticeMessage(record: PythonScriptLastRunRecord): string |
 		default:
 			return null;
 	}
+}
+
+function createTaskNoticeFragment(title: string, stdout = "", stderr = ""): DocumentFragment {
+	const fragment = document.createDocumentFragment();
+	const containerEl = document.createElement("div");
+	containerEl.className = "obsh-task-notice";
+
+	const titleEl = document.createElement("div");
+	titleEl.className = "obsh-task-notice-title";
+	titleEl.textContent = title;
+	containerEl.append(titleEl);
+
+	const logText = formatTaskNoticeLog(stdout, stderr);
+	if (logText) {
+		const logEl = document.createElement("pre");
+		logEl.className = "obsh-task-notice-log";
+		logEl.textContent = logText;
+		containerEl.append(logEl);
+	}
+
+	fragment.append(containerEl);
+	return fragment;
+}
+
+function scrollTaskNoticeLogToEnd(notice: Notice): void {
+	window.requestAnimationFrame(() => {
+		const logEl = notice.messageEl.querySelector<HTMLPreElement>(".obsh-task-notice-log");
+		if (!logEl) {
+			return;
+		}
+
+		logEl.scrollTop = logEl.scrollHeight;
+	});
+}
+
+function formatTaskNoticeLog(stdout: string, stderr: string): string {
+	const stdoutPreview = getTaskNoticeLogPreview(stdout);
+	const stderrPreview = getTaskNoticeLogPreview(stderr);
+	const sections: string[] = [];
+
+	if (stdoutPreview) {
+		sections.push(`stdout\n${stdoutPreview}`);
+	}
+	if (stderrPreview) {
+		sections.push(`stderr\n${stderrPreview}`);
+	}
+
+	return sections.join("\n\n");
+}
+
+function getTaskNoticeLogPreview(value: string): string {
+	const normalizedValue = value.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trimEnd();
+	if (!normalizedValue) {
+		return "";
+	}
+
+	const lines = normalizedValue.split("\n");
+	const tailLines = lines.slice(-RUNNING_NOTICE_LOG_TAIL_LINES);
+	let preview = tailLines.join("\n");
+
+	if (preview.length > RUNNING_NOTICE_LOG_TAIL_CHARS) {
+		preview = preview.slice(-RUNNING_NOTICE_LOG_TAIL_CHARS);
+	}
+
+	const isTruncated = lines.length > tailLines.length || normalizedValue.length > preview.length;
+	return isTruncated ? `...\n${preview}` : preview;
+}
+
+function getVaultFolderRealPath(vaultPath: string, folderPath: string): string {
+	if (!folderPath || folderPath === "/") {
+		return vaultPath;
+	}
+
+	return resolve(vaultPath, folderPath);
 }
 
 function getScriptDisplayName(script: PythonScriptConfig): string {

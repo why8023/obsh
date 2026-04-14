@@ -244,7 +244,7 @@ function renderScriptCard(containerEl: HTMLElement, options: RenderScriptCardOpt
 		.setDesc(strings.argsTemplateDescription)
 		.addTextArea((textArea) => {
 			textArea.inputEl.rows = 3;
-			textArea.setPlaceholder("${file}");
+			textArea.setPlaceholder("${target}");
 			textArea.setValue(script.argsTemplate);
 			textArea.onChange(async (value) => {
 				await save(() => {

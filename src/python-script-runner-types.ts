@@ -1,4 +1,4 @@
-export const PYTHON_SCRIPT_RUNNER_DEFAULT_ARGS_TEMPLATE = "${file}";
+export const PYTHON_SCRIPT_RUNNER_DEFAULT_ARGS_TEMPLATE = "${target}";
 export const PYTHON_SCRIPT_RUNNER_DEFAULT_TIMEOUT_MS = 300_000;
 
 export type PythonScriptRunStatus =
