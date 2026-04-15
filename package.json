@@ -1,6 +1,6 @@
 {
 	"name": "obsh",
-	"version": "0.0.2",
+	"version": "0.0.3",
 	"description": "Run local Python scripts against the current file in Obsidian via UV.",
 	"main": "main.js",
 	"packageManager": "npm@10.9.3",
