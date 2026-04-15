@@ -1,8 +1,8 @@
-import { existsSync, statSync } from "fs";
+import { existsSync, readdirSync, statSync, type Stats } from "fs";
 import { spawn, type ChildProcessWithoutNullStreams } from "child_process";
-import { dirname, isAbsolute, resolve } from "path";
+import { dirname, isAbsolute, relative, resolve } from "path";
 import { env as processEnv } from "process";
-import { FileSystemAdapter, Menu, Notice, TAbstractFile, TFile, TFolder } from "obsidian";
+import { FileSystemAdapter, Menu, Notice, TAbstractFile, TFile, TFolder, normalizePath } from "obsidian";
 import type { ObshPluginContext } from "./types";
 import {
 	type PythonScriptExecutionMode,
@@ -22,6 +22,7 @@ interface PythonScriptTemplateContext {
 
 type FileSystemAdapterWithReconcile = FileSystemAdapter & {
 	reconcileFolderCreation?: (realpath: string, normalizedPath: string) => Promise<void>;
+	reconcileFileCreation?: (realpath: string, normalizedPath: string, stat: Stats) => Promise<void>;
 };
 
 const TEMPLATE_PLACEHOLDER_PATTERN = /\$\{(target|file|folder|vault|name|path)\}/g;
@@ -482,14 +483,22 @@ export class PythonScriptRunner {
 		}
 
 		const adapterWithReconcile = adapter as FileSystemAdapterWithReconcile;
-		if (typeof adapterWithReconcile.reconcileFolderCreation !== "function") {
+		if (
+			typeof adapterWithReconcile.reconcileFolderCreation !== "function" &&
+			typeof adapterWithReconcile.reconcileFileCreation !== "function"
+		) {
 			return;
 		}
 
 		const folderPath = target instanceof TFile ? target.parent?.path ?? "/" : target.path;
 		const folderRealPath = getVaultFolderRealPath(adapter.getBasePath(), folderPath);
 		try {
-			await adapterWithReconcile.reconcileFolderCreation(folderRealPath, folderPath);
+			await reconcileVaultFolderContents(
+				adapterWithReconcile,
+				adapter.getBasePath(),
+				folderRealPath,
+				normalizeVaultPath(folderPath)
+			);
 		} catch {
 			// File watcher events can still update the tree if this internal refresh hook is unavailable.
 		}
@@ -667,6 +676,54 @@ function getVaultFolderRealPath(vaultPath: string, folderPath: string): string {
 	}
 
 	return resolve(vaultPath, folderPath);
+}
+
+async function reconcileVaultFolderContents(
+	adapter: FileSystemAdapterWithReconcile,
+	vaultPath: string,
+	folderRealPath: string,
+	folderPath: string
+): Promise<void> {
+	if (!existsSync(folderRealPath) || !statSync(folderRealPath).isDirectory()) {
+		return;
+	}
+
+	if (folderPath && typeof adapter.reconcileFolderCreation === "function") {
+		await adapter.reconcileFolderCreation(folderPath, folderPath);
+	}
+
+	for (const entry of readdirSync(folderRealPath, { withFileTypes: true })) {
+		if (shouldSkipVaultRefreshEntry(entry.name)) {
+			continue;
+		}
+
+		const entryRealPath = resolve(folderRealPath, entry.name);
+		const entryPath = getVaultPathFromRealPath(vaultPath, entryRealPath);
+
+		if (entry.isDirectory()) {
+			await reconcileVaultFolderContents(adapter, vaultPath, entryRealPath, entryPath);
+			continue;
+		}
+
+		if (!entry.isFile() || typeof adapter.reconcileFileCreation !== "function") {
+			continue;
+		}
+
+		await adapter.reconcileFileCreation(entryPath, entryPath, statSync(entryRealPath));
+	}
+}
+
+function getVaultPathFromRealPath(vaultPath: string, realPath: string): string {
+	return normalizeVaultPath(relative(vaultPath, realPath));
+}
+
+function normalizeVaultPath(path: string): string {
+	const normalizedPath = normalizePath(path);
+	return normalizedPath === "/" ? "" : normalizedPath.replace(/^\/+/, "");
+}
+
+function shouldSkipVaultRefreshEntry(name: string): boolean {
+	return name.startsWith(".");
 }
 
 function getScriptDisplayName(script: PythonScriptConfig): string {
